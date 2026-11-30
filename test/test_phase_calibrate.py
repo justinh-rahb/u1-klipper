@@ -1,7 +1,9 @@
 # Tests for phase_calibrate.py: corrections around a calibration run.
 import os
 import sys
+from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -58,3 +60,29 @@ def test_failed_calibration_restores_earlier_corrections():
         **EARLIER,
         ("backward", 4): 0j,
     }
+
+
+@pytest.mark.parametrize("phase_sign", [1, -1])
+def test_coherent_measurements_follow_electrical_phase(phase_sign):
+    speed, period = 45.0, 0.8
+    omega = 2 * np.pi * speed / period
+    t = np.arange(800) / 1600.0
+    # Distinct complex displacements also verify the travel direction labels.
+    displacement = {1: 0.001 + 0.002j, -1: -0.003 + 0.001j}
+    signals = []
+    windows = []
+    for direction, start in ((1, 0.0), (-1, 1.0)):
+        angle = phase_sign * direction * omega * t
+        signals.append(omega**2 * (displacement[direction] * np.exp(1j * angle)).real)
+        windows.append((speed, direction, start, start + 0.5))
+
+    calibration = object.__new__(phase_calibrate.PhaseCalibrate)
+    calibration._run_test = Mock(return_value=(
+        np.concatenate([t, 1.0 + t]), np.concatenate(signals), windows
+    ))
+    test = {"period": period, "plan": [(speed, None, None)]}
+    result = calibration._measure_coherent(None, test, [speed], 1, 1, phase_sign)
+    for direction in displacement:
+        assert result[direction][speed] == pytest.approx(
+            displacement[direction], rel=1e-4
+        )
