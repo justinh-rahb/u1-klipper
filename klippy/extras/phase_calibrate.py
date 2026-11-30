@@ -435,7 +435,7 @@ class PhaseCalibrate:
                 rows.append((speed, motor_dir, res))
         return rows
 
-    def _measure_coherent(self, gcmd, test, speeds, harmonic, passes):
+    def _measure_coherent(self, gcmd, test, speeds, harmonic, passes, phase_sign):
         """Average complex displacement (mm) of one harmonic per direction
         and speed, in phase with the motor's electrical angle; returns
         {direction: {speed: displacement}}."""
@@ -453,7 +453,7 @@ class PhaseCalibrate:
             amp = motor_harmonics.harmonic_amplitude(
                 times[sl],
                 values[sl],
-                motor_dir * omega / (2.0 * math.pi),
+                phase_sign * motor_dir * omega / (2.0 * math.pi),
                 t_ref=begin,
             )
             sums.setdefault(motor_dir, {}).setdefault(speed, []).append(
@@ -642,6 +642,10 @@ class PhaseCalibrate:
                 "Enable phase stepping on '%s' first (PHASE_STEPPING_ENABLE)"
                 % (name,)
             )
+        # Measurements are labelled by travel direction. The MCU chooses
+        # correction tables by the direction of its electrical phase counter.
+        phase_sign = 1 if phase_stepping.run["phase_per_mm"] > 0 else -1
+        table_directions = {d: DIRECTIONS[phase_sign * d] for d in DIRECTIONS}
         harmonics = [
             int(h) for h in gcmd.get("HARMONICS", "2,4,1").split(",") if h
         ]
@@ -713,11 +717,11 @@ class PhaseCalibrate:
                 )
 
                 def measure(corr):
-                    for d, label in DIRECTIONS.items():
+                    for d, label in table_directions.items():
                         phase_stepping.set_harmonic(label, harmonic, corr[d])
                     phase_stepping.apply_corrections()
                     return self._measure_coherent(
-                        gcmd, test, cal_speeds, harmonic, passes
+                        gcmd, test, cal_speeds, harmonic, passes, phase_sign
                     )
 
                 gcmd.respond_info(
@@ -726,7 +730,7 @@ class PhaseCalibrate:
                 )
                 c0 = {
                     d: phase_stepping.get_harmonic(label, harmonic)
-                    for d, label in DIRECTIONS.items()
+                    for d, label in table_directions.items()
                 }
                 d0 = measure(c0)
                 d_real = measure({d: c0[d] + probe for d in DIRECTIONS})
@@ -746,7 +750,7 @@ class PhaseCalibrate:
                         new[d] = motor_harmonics.refine_correction(
                             best[d], best_vib[d], gains[d]
                         )
-                for d, label in DIRECTIONS.items():
+                for d, label in table_directions.items():
                     phase_stepping.set_harmonic(label, harmonic, best[d])
                 phase_stepping.apply_corrections()
                 for d, label in DIRECTIONS.items():
